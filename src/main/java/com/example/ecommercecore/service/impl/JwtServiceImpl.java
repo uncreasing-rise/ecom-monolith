@@ -1,7 +1,6 @@
+// src/main/java/com/example/ecommercecore/service/impl/JwtServiceImpl.java
 package com.example.ecommercecore.service.impl;
 
-import com.example.ecommercecore.entity.User;
-import com.example.ecommercecore.entity.UserRole;
 import com.example.ecommercecore.service.JwtService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -23,15 +22,15 @@ import java.util.stream.Collectors;
 public class JwtServiceImpl implements JwtService {
 
     @Value("${application.security.jwt.secret-key}")
-    private String secretKeyBase64; // Phải là Base64 của key >= 256-bit cho HS256
+    private String secretKeyBase64; // Base64 key (>=256-bit for HS256)
 
     @Value("${application.security.jwt.access-token.expiration}")
-    private long accessTokenExpirationMillis; // ví dụ: 3600000 (1h)
+    private long accessTokenExpirationMillis;
 
     @Value("${application.security.jwt.refresh-token.expiration}")
-    private long refreshTokenExpirationMillis; // ví dụ: 1209600000 (14d)
+    private long refreshTokenExpirationMillis;
 
-    @Value("${application.security.jwt.issuer:example-ecommerce}")
+    @Value("${application.security.jwt.issuer:ecommerce-core}")
     private String issuer;
 
     private SecretKey signingKey;
@@ -49,12 +48,29 @@ public class JwtServiceImpl implements JwtService {
 
     @Override
     public String extractUsername(String token) {
-        return extractClaim(token, Claims::getSubject); // sub
+        return extractClaim(token, Claims::getSubject);
     }
 
     @Override
     public Date extractExpiration(String token) {
         return extractClaim(token, Claims::getExpiration);
+    }
+
+    @Override
+    public String extractType(String token) {
+        return extractClaim(token, c -> c.get("type", String.class));
+    }
+
+    @Override
+    public String extractJti(String token) {
+        return extractClaim(token, c -> c.get("jti", String.class));
+    }
+
+    @Override
+    public long getRemainingTtl(String token) {
+        Date exp = extractExpiration(token);
+        long ms = exp.getTime() - System.currentTimeMillis();
+        return Math.max(ms, 0L);
     }
 
     @Override
@@ -64,7 +80,6 @@ public class JwtServiceImpl implements JwtService {
     }
 
     private Claims parseAllClaims(String token) {
-        // JJWT 0.12.x style parsing + verifyWith
         return Jwts.parser()
                 .verifyWith(signingKey)
                 .build()
@@ -81,39 +96,40 @@ public class JwtServiceImpl implements JwtService {
 
     @Override
     public String generateAccessToken(UserDetails userDetails) {
-        return generateAccessToken(userDetails, defaultClaims(userDetails));
+        Map<String, Object> claims = defaultClaims(userDetails);
+        // ép type + jti cho access token
+        claims.put("type", "access");
+        claims.put("jti", UUID.randomUUID().toString());
+        return buildToken(userDetails.getUsername(), claims, accessTokenExpirationMillis);
     }
 
     @Override
     public String generateAccessToken(UserDetails userDetails, Map<String, Object> extraClaims) {
-        Instant now = Instant.now();
-        Instant exp = now.plusMillis(accessTokenExpirationMillis);
-
-        return Jwts.builder()
-                .claims(extraClaims)
-                .subject(userDetails.getUsername())          // sub
-                .issuer(issuer)
-                .issuedAt(Date.from(now))                    // iat
-                .expiration(Date.from(exp))                  // exp
-                .signWith(signingKey, Jwts.SIG.HS256)        // chỉ định thuật toán
-                .compact();
+        Map<String, Object> claims = new HashMap<>(defaultClaims(userDetails));
+        if (extraClaims != null) claims.putAll(extraClaims);
+        claims.put("type", "access");
+        claims.put("jti", UUID.randomUUID().toString());
+        return buildToken(userDetails.getUsername(), claims, accessTokenExpirationMillis);
     }
 
     @Override
     public String generateRefreshToken(UserDetails userDetails) {
-        Instant now = Instant.now();
-        Instant exp = now.plusMillis(refreshTokenExpirationMillis);
-
         Map<String, Object> claims = new HashMap<>();
         claims.put("type", "refresh");
+        claims.put("jti", UUID.randomUUID().toString());
+        return buildToken(userDetails.getUsername(), claims, refreshTokenExpirationMillis);
+    }
 
+    private String buildToken(String subject, Map<String, Object> claims, long ttlMs) {
+        Instant now = Instant.now();
+        Instant exp = now.plusMillis(ttlMs);
         return Jwts.builder()
                 .claims(claims)
-                .subject(userDetails.getUsername())
+                .subject(subject)
                 .issuer(issuer)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(exp))
-                .signWith(signingKey, Jwts.SIG.HS256)        // chỉ định thuật toán
+                .signWith(signingKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -129,49 +145,15 @@ public class JwtServiceImpl implements JwtService {
 
     // ===================== Helpers =====================
 
-    /**
-     * Tạo claims mặc định: roles từ GrantedAuthority hoặc từ entity User (nếu có).
-     */
     private Map<String, Object> defaultClaims(UserDetails userDetails) {
         Map<String, Object> claims = new HashMap<>();
-
-        // 1) Lấy roles từ authorities (chuẩn nhất)
-        LinkedHashSet<String> rolesFromAuthorities = Optional.ofNullable(userDetails.getAuthorities())
+        // nhúng roles từ GrantedAuthority vào token để client tiện hiển thị
+        LinkedHashSet<String> roles = Optional.ofNullable(userDetails.getAuthorities())
                 .orElseGet(Collections::emptyList)
                 .stream()
                 .map(GrantedAuthority::getAuthority)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-
-        claims.put("roles", rolesFromAuthorities);
-
-        // 2) (Tuỳ chọn) Nếu userDetails thực chất là entity User và bạn muốn merge thêm roles DB:
-        if (userDetails instanceof User domainUser) {
-            try {
-                Set<String> roleNames = Optional.of(domainUser.getClass().getMethod("getUserRoles"))
-                        .map(m -> {
-                            try {
-                                @SuppressWarnings("unchecked")
-                                Set<UserRole> urs = (Set<UserRole>) m.invoke(domainUser);
-                                if (urs == null) return Collections.<String>emptySet();
-                                return urs.stream()
-                                        .map(ur -> ur.getRole().getName())
-                                        .collect(Collectors.toCollection(LinkedHashSet::new));
-                            } catch (Exception e) {
-                                return Collections.<String>emptySet();
-                            }
-                        })
-                        .orElse(Collections.emptySet());
-
-                if (!roleNames.isEmpty()) {
-                    LinkedHashSet<String> merged = new LinkedHashSet<>(rolesFromAuthorities);
-                    merged.addAll(roleNames);
-                    claims.put("roles", merged);
-                }
-            } catch (NoSuchMethodException ignored) {
-                // Không có getter userRoles thì bỏ qua
-            }
-        }
-
+        claims.put("roles", roles);
         return claims;
     }
 }
