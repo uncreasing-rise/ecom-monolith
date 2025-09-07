@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.*;
 
 @RestController
-@RequestMapping("/api/customer")
+@RequestMapping("/api/customers")
 @Validated
 @Tag(name = "Customer", description = "Customer self-service endpoints")
 public class CustomerController {

@@ -104,16 +104,16 @@ public class SwaggerConfig {
     @Bean
     public GroupedOpenApi customerApi() {
         return GroupedOpenApi.builder()
-                .group("customer")
-                .pathsToMatch("/api/customer/**")
+                .group("customers")
+                .pathsToMatch("/api/customers/**")
                 .build();
     }
 
     @Bean
     public GroupedOpenApi shopApi() {
         return GroupedOpenApi.builder()
-                .group("customer")
-                .pathsToMatch("/api/shop/**")
+                .group("shops")
+                .pathsToMatch("/api/shops/**")
                 .build();
     }
 }

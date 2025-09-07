@@ -4,10 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;
 import lombok.Setter;
 
-@Getter
-@Setter
+@Getter @Setter
 public class CreateShopRequest {
-
     @NotBlank(message = "Tên shop không được để trống")
     private String name;
 
