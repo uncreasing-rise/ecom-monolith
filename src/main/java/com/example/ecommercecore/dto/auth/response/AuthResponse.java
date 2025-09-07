@@ -1,4 +1,4 @@
-package com.example.ecommercecore.dto.response;
+package com.example.ecommercecore.dto.auth.response;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -12,5 +12,5 @@ import lombok.Setter;
 public class AuthResponse {
 
     private String accessToken;
-    private UserInfoResponse user;
+    private String refreshToken;
 }

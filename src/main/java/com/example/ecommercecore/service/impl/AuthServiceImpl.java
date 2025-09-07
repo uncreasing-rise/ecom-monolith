@@ -1,9 +1,9 @@
 package com.example.ecommercecore.service.impl;
 
-import com.example.ecommercecore.dto.LoginRequest;
-import com.example.ecommercecore.dto.request.RegisterRequest;
-import com.example.ecommercecore.dto.response.AuthResponse;
-import com.example.ecommercecore.dto.response.UserInfoResponse;
+import com.example.ecommercecore.dto.auth.request.LoginRequest;
+import com.example.ecommercecore.dto.auth.request.RegisterRequest;
+import com.example.ecommercecore.dto.auth.response.AuthResponse;
+import com.example.ecommercecore.dto.auth.response.UserInfoResponse;
 import com.example.ecommercecore.entity.User;
 import com.example.ecommercecore.repository.UserRepository;
 import com.example.ecommercecore.service.AuthService;
@@ -117,7 +117,7 @@ public class AuthServiceImpl implements AuthService {
         String newAccessToken = jwtService.generateAccessToken(principal);
 
         // 7) Trả về AuthResponse (có thể trả luôn user info)
-        return new AuthResponse(newAccessToken, new UserInfoResponse(user));
+        return new AuthResponse(newAccessToken, refreshToken);
     }
 
     @Override

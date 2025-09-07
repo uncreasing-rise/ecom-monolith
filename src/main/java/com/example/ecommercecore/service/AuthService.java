@@ -1,9 +1,9 @@
 package com.example.ecommercecore.service;
 
-import com.example.ecommercecore.dto.LoginRequest;
-import com.example.ecommercecore.dto.request.RegisterRequest;
-import com.example.ecommercecore.dto.response.AuthResponse;
-import com.example.ecommercecore.dto.response.UserInfoResponse;
+import com.example.ecommercecore.dto.auth.request.LoginRequest;
+import com.example.ecommercecore.dto.auth.request.RegisterRequest;
+import com.example.ecommercecore.dto.auth.response.AuthResponse;
+import com.example.ecommercecore.dto.auth.response.UserInfoResponse;
 import com.example.ecommercecore.entity.User;
 
 /**

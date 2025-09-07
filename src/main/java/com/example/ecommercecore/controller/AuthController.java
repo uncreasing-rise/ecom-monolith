@@ -1,18 +1,22 @@
+// src/main/java/com/example/ecommercecore/controller/AuthController.java
 package com.example.ecommercecore.controller;
 
-import com.example.ecommercecore.dto.LoginRequest;
-import com.example.ecommercecore.dto.request.RegisterRequest;
-import com.example.ecommercecore.dto.response.AuthResponse;
-import com.example.ecommercecore.dto.response.UserInfoResponse;
+import com.example.ecommercecore.api.ApiResponse;
+import com.example.ecommercecore.dto.auth.request.LoginRequest;
+import com.example.ecommercecore.dto.auth.request.RegisterRequest;
+import com.example.ecommercecore.dto.auth.response.AuthResponse;
+import com.example.ecommercecore.dto.auth.response.UserInfoResponse;
 import com.example.ecommercecore.entity.User;
+import com.example.ecommercecore.helper.Helper;
 import com.example.ecommercecore.service.AuthService;
 import com.example.ecommercecore.service.JwtService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -24,12 +28,13 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/auth")
+@Tag(name = "Auth", description = "Đăng ký/Đăng nhập, Refresh token, Lấy thông tin hiện tại, Đăng xuất")
 public class AuthController {
 
     private final AuthService authService;
     private final JwtService jwtService;
+    private final Helper helper;
 
-    // Configurable via application.yml/properties
     @Value("${application.security.jwt.refresh-token.cookie-name}")
     private String refreshTokenCookieName;
 
@@ -42,29 +47,30 @@ public class AuthController {
     @Value("${application.security.jwt.cookie-samesite:Strict}")
     private String cookieSameSite; // Strict/Lax/None
 
-    public AuthController(AuthService authService, JwtService jwtService) {
+    public AuthController(AuthService authService, JwtService jwtService, Helper helper) {
         this.authService = authService;
         this.jwtService = jwtService;
+        this.helper = helper;
     }
 
-    /**
-     * Đăng ký người dùng mới.
-     */
+    // ========================= REGISTER =========================
+
+    @Operation(summary = "Đăng ký tài khoản")
     @PostMapping("/register")
-    public ResponseEntity<String> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<ApiResponse<Void>> register(@Valid @RequestBody RegisterRequest request) {
         authService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body("Đăng ký thành công!");
+        return helper.created("auth.register.success", null);
     }
 
-    /**
-     * Đăng nhập: trả Access Token ở body, Refresh Token via HttpOnly cookie.
-     */
+    // ========================= LOGIN =========================
+
+    @Operation(summary = "Đăng nhập, trả accessToken & refreshToken (cookie)")
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
-        // 1) Xác thực
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
+        // 1) Xác thực domain User
         User authenticatedUser = authService.authenticate(request);
 
-        // 2) Chuẩn hóa thành UserDetails để phát JWT
+        // 2) Map sang UserDetails để ký JWT
         UserDetails principal = org.springframework.security.core.userdetails.User
                 .withUsername(authenticatedUser.getEmail())
                 .password(authenticatedUser.getPasswordHash() == null ? "" : authenticatedUser.getPasswordHash())
@@ -77,53 +83,56 @@ public class AuthController {
         String accessToken = jwtService.generateAccessToken(principal);
         String refreshToken = jwtService.generateRefreshToken(principal);
 
-        // 4) Set HttpOnly cookie cho refresh token
+        // 4) Ghi refresh token vào HttpOnly Cookie
         ResponseCookie refreshTokenCookie = ResponseCookie.from(refreshTokenCookieName, refreshToken)
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .path("/")
                 .maxAge(Duration.ofDays(refreshTokenExpirationDays))
-                .sameSite(cookieSameSite) // "Strict" | "Lax" | "None"
+                .sameSite(cookieSameSite)
                 .build();
 
-        // 5) Body trả về
-        AuthResponse responseBody = new AuthResponse(accessToken, new UserInfoResponse(authenticatedUser));
+        AuthResponse payload = new AuthResponse(accessToken, refreshToken);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshTokenCookie.toString())
-                .body(responseBody);
+                .body(ApiResponse.ok("auth.login.success",
+                        "",
+                        payload));
     }
 
-    /**
-     * Làm mới Access Token từ Refresh Token trong cookie.
-     * Không thể dùng placeholder trong @CookieValue => đọc từ HttpServletRequest.
-     */
+    // ========================= REFRESH =========================
+
+    @Operation(summary = "Làm mới access token từ refresh token (cookie)")
     @PostMapping("/refresh")
-    public ResponseEntity<AuthResponse> refreshToken(HttpServletRequest request) {
-        String refreshToken = extractCookie(request, refreshTokenCookieName)
-                .orElse(null);
-
-        AuthResponse response = authService.refreshAccessToken(refreshToken);
-        return ResponseEntity.ok(response);
+    public ResponseEntity<ApiResponse<AuthResponse>> refreshToken(HttpServletRequest request) {
+        String refreshToken = extractCookie(request, refreshTokenCookieName).orElse(null);
+        if (refreshToken == null || refreshToken.isBlank()) {
+            // 401 với thông điệp i18n
+            return helper.unauthorized();
+        }
+        AuthResponse resp = authService.refreshAccessToken(refreshToken);
+        return helper.ok("auth.refresh.success", null, resp);
     }
 
-    /**
-     * Lấy thông tin user hiện tại (yêu cầu bảo vệ bởi Security).
-     */
+    // ========================= CURRENT USER =========================
+
+    @Operation(summary = "Lấy thông tin người dùng hiện tại (cần Bearer token)")
     @GetMapping("/me")
-    public ResponseEntity<UserInfoResponse> getCurrentUser(@org.springframework.security.core.annotation.AuthenticationPrincipal UserDetails userDetails) {
+    public ResponseEntity<ApiResponse<UserInfoResponse>> getCurrentUser(
+            @org.springframework.security.core.annotation.AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            return helper.unauthorized();
         }
         UserInfoResponse userInfo = authService.getUserInfoByEmail(userDetails.getUsername());
-        return ResponseEntity.ok(userInfo);
+        return helper.ok("auth.me.success", null, userInfo);
     }
 
-    /**
-     * Đăng xuất: xóa refresh token cookie.
-     */
+    // ========================= LOGOUT =========================
+
+    @Operation(summary = "Đăng xuất (xóa refresh token cookie)")
     @PostMapping("/logout")
-    public ResponseEntity<String> logout() {
+    public ResponseEntity<ApiResponse<Void>> logout() {
         ResponseCookie emptyCookie = ResponseCookie.from(refreshTokenCookieName, "")
                 .httpOnly(true)
                 .secure(cookieSecure)
@@ -134,10 +143,10 @@ public class AuthController {
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, emptyCookie.toString())
-                .body("Đăng xuất thành công!");
+                .body(ApiResponse.ok("auth.logout.success", ""));
     }
 
-    // ===================== Helpers =====================
+    // ========================= Helpers =========================
 
     private Optional<String> extractCookie(HttpServletRequest request, String name) {
         if (request.getCookies() == null) return Optional.empty();
